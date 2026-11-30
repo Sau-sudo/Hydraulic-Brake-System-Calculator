@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Hydraulic Brake System Calculator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mut:#5f6b7a;--bd:#dde1e7;--ac:#c4321f;--ok:#1e7a46;--wn:#a66100;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171b;--card:#1d2127;--tx:#e8ebef;--mut:#98a3b0;--bd:#323943;--ac:#ff6b55;--ok:#4cc585;--wn:#e8a43c}}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:1.35rem;margin:0 0 2px}h2{font-size:.95rem;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.sub{color:var(--mut);margin:0 0 14px;font-size:.88rem}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+@media(max-width:780px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:14px}
+.f{display:grid;grid-template-columns:1fr 110px;gap:6px 10px;align-items:center;margin-bottom:6px}
+.f label{font-size:.86rem}.f small{color:var(--mut)}
+input,select{width:100%;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+input.bad{border-color:var(--ac)}
+.hero{text-align:center}.big{font-size:2.3rem;font-weight:700;color:var(--ac);line-height:1.1}
+.verdict{margin-top:6px;font-weight:600}.tag{display:inline-block;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);font-size:.8rem;margin:2px}
+table{width:100%;border-collapse:collapse;font-size:.86rem}td,th{padding:4px 6px;border-bottom:1px solid var(--bd);text-align:left}th{color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.warn{color:var(--wn);font-size:.86rem;margin:4px 0}.err{color:var(--ac);font-size:.86rem}
+.scroll{overflow-x:auto}.seg{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+button{padding:6px 12px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:6px;cursor:pointer;font:inherit}
+button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+@media print{.seg,button,#scene{display:none}}details summary{cursor:pointer;font-weight:600}
+footer{color:var(--mut);font-size:.8rem}
+</style></head><body><main>
+<h1>Hydraulic Brake System Calculator</h1>
+<p class="sub">Pedal → master cylinder → caliper → disc → tyre (capped by grip) → stopping distance. Analytical results with assumed values; not experimentally validated.</p>
+<div class="card" id="scene"><div class="seg"><button class="on" onclick="play()">▶ Replay stop</button><span id="hud" class="sub" style="margin:0;align-self:center">Press replay</span></div><svg id="sv" viewBox="0 0 800 190" style="width:100%;height:auto;display:block;border-radius:8px"><rect width="800" height="150" fill="var(--bg)"/><rect id="roadbg" y="150" width="800" height="40" fill="#555"/><g id="mk"></g><line id="skid" y1="152" y2="152" stroke="#111" stroke-width="3" opacity=".7"/><g id="car"></g></svg><div class="sub" style="margin:6px 0 0">Animation shows the nominal stop. Amber bar = distance range. Dark skid line = a wheel at its grip limit (assumed locked). Build-up time is not animated.</div></div>
+<div class="grid"><div id="inputs"></div><div id="outputs"></div></div>
+<div class="card"><div class="seg"><button onclick="saveCfg()">Save setup</button><button onclick="csv()">Export CSV</button><button onclick="window.print()">Print / save PDF</button><button onclick="cfgs=[];renderExtra()">Clear saved</button></div><div id="cmp" class="scroll"></div></div>
+<div id="extra"></div>
+<div class="card"><h2>Parameter sweep</h2><div class="seg"><select id="swp" style="width:auto"></select><input id="swlo" type="number" step="any" style="width:90px"><input id="swhi" type="number" step="any" style="width:90px"><select id="swm" style="width:auto"><option value="s">Stopping distance</option><option value="t">Pedal travel</option><option value="f">Front brake share</option></select></div><div id="swc"></div></div>
+<div class="card"><h2>Built-in self-test</h2><div id="tests" class="scroll"></div></div>
+<footer>Assumptions: constant peak tyre μ, no fade, rigid fluid and caliper, level road, drag and rolling resistance neglected (slightly conservative). Presets are assumed typical values, not measurements.</footer>
+</main>
+<script>
+const PRE={
+ "Small prototype":{m:350,a:0.9,b:0.9,h:0.4,df:0.5},
+ "Hatchback":{m:1300,a:1.1,b:1.5,h:0.55,df:0.45},
+ "Sedan":{m:1600,a:1.2,b:1.5,h:0.55,df:0.45},
+ "Small SUV":{m:1900,a:1.3,b:1.4,h:0.65,df:0.45}};
+const ROAD={"Dry asphalt":0.8,"Wet asphalt":0.5,"Low adhesion":0.2};
+// [id,label,default,unit,min]
+const G=[
+["Pedal and master cylinder",[
+ ["Fd","Driver pedal force",300,"N",0],["ip","Pedal ratio i_p",4,"–",0.1],["ep","Pedal efficiency η_p",0.9,"0–1",0.01],
+ ["dmc","Master cylinder bore",19.05,"mm",1],["fs","Spring / seal drag",0,"N",0],["smc","MC stroke",20,"mm",1],["kr","Rear pressure ratio k_r",1,"–",0]]],
+["Front caliper and disc",[
+ ["dpf","Piston diameter",28,"mm",1],["nf","Pistons (floating: total, fixed: per side)",1,"#",1],["ref","Effective radius r_eff",90,"mm",10]]],
+["Rear caliper and disc",[
+ ["dpr","Piston diameter",28,"mm",1],["nr","Pistons (floating: total, fixed: per side)",1,"#",1],["rer","Effective radius r_eff",90,"mm",10]]],
+["Pads and tyres",[
+ ["mu","Pad friction μ_pad",0.4,"–",0.05],["ec","Caliper efficiency η_cal",1,"0–1",0.1],["rd","Dynamic tyre radius",300,"mm",50]]],
+["Booster and direct mode",[["bg","Booster gain (force multiplier)",1,"×",0.1],["dF","Direct mode: front axle brake force",6000,"N",0],["dR","Direct mode: rear axle brake force",3000,"N",0]]],
+["Vehicle and test",[
+ ["m","Mass (with driver and payload)",1300,"kg",50],["a","CG to front axle a",1.1,"m",0.1],["b","CG to rear axle b",1.5,"m",0.1],["h","CG height h",0.55,"m",0.05],
+ ["V","Initial speed",100,"km/h",1],["tr","Reaction time",1,"s",0],["tb","Brake build-up time",0,"s",0]]]];
+const TT={Fd:"Peak pedal force. Hard braking is roughly 200-500 N.",ip:"Pedal lever ratio, pedal to pushrod. Typical 3-5.",ep:"Pivot friction loss, typical 0.85-0.95.",dmc:"Master cylinder bore. Common sizes 15.9-25.4 mm.",fs:"Return spring and seal drag subtracted from pushrod force.",smc:"Master cylinder stroke, typically 20-30 mm.",kr:"Rear pressure / front pressure (1 = no proportioning valve).",dpf:"Caliper piston diameter, 25-60 mm typical.",ref:"Effective pad radius, about 0.75-0.85 of disc outer radius.",mu:"Pad-to-disc friction coefficient, 0.35-0.5 typical (assumed).",ec:"Caliper mechanical efficiency, 0.9-1.",rd:"Dynamic rolling radius of the tyre.",m:"Total mass with driver and payload.",a:"Horizontal distance from CG to front axle.",b:"Horizontal distance from CG to rear axle.",h:"CG height above ground, 0.45-0.7 m for cars.",V:"Speed at start of braking.",tr:"Driver reaction time, 0.75-1.5 s typical.",tb:"Time for brake force to build up.",bg:"Vacuum booster multiplies pedal-side force (1 = no booster, ~3-5 typical).",dF:"Used only in Direct mode.",dR:"Used only in Direct mode.",mut:"Peak tyre-road friction: dry ~0.8, wet ~0.5, snow/ice 0.2 or less."};
+let cfgs=[];
+const S={cf:"Floating",cr:"Floating",wt:"On",road:"Dry asphalt",mut:0.8,preset:"Hatchback"};
+const el=id=>document.getElementById(id);
+function build(){
+ let h='<div class="card"><h2>Quick mode</h2><div class="f"><label>Vehicle preset (assumed)</label><select id="preset">'+Object.keys(PRE).map(k=>`<option ${k==S.preset?'selected':''}>${k}</option>`).join('')+'</select></div>'
+ +'<div class="f"><label>Road condition</label><select id="road">'+Object.keys(ROAD).map(k=>`<option>${k}</option>`).join('')+'</select></div>'
+ +'<div class="f"><label>Tyre μ (assumed, editable)</label><input id="mut" type="number" step="0.05" value="0.8"></div></div>';
+ for(const [t,fs] of G){h+=`<div class="card"><h2>${t}</h2>`;
+  if(t.startsWith("Front"))h+='<div class="f"><label>Caliper type</label><select id="cf"><option>Floating</option><option>Fixed</option></select></div>';
+  if(t.startsWith("Rear"))h+='<div class="f"><label>Caliper type</label><select id="cr"><option>Floating</option><option>Fixed</option></select></div>';
+  for(const [id,l,d,u] of fs)h+=`<div class="f"><label title="${TT[id]||""}">${l} <small>(${u})</small></label><input id="${id}" type="number" step="any" value="${d}"></div>`;
+  if(t.startsWith("Booster"))h+='<div class="f"><label>Mode (Direct skips the hydraulics)</label><select id="mode"><option>Hydraulic</option><option>Direct</option></select></div>';
+  if(t.startsWith("Vehicle"))h+='<div class="f"><label>Weight transfer</label><select id="wt"><option>On</option><option>Off</option></select></div>';
+  h+='</div>';}
+ el("inputs").innerHTML=h;
+ document.querySelectorAll("input,select").forEach(i=>i.addEventListener("input",ev=>{
+  if(ev.target.id=="preset"){const p=PRE[ev.target.value];["m","a","b","h"].forEach(k=>el(k).value=p[k]);}
+  if(ev.target.id=="road"){el("mut").value=ROAD[ev.target.value];}
+  calc();if(ev.target.id=="preset")play();}));
+}
+function val(id){return parseFloat(el(id).value)}
+function bore(d){return Math.PI*d*d/4}
+function axle(type,n,p,dpm,ec,mu,rm,rdm){ // SI
+ const Ap=bore(dpm),Fp=p*Ap,N=n*Fp*ec;
+ const total=type=="Fixed"?2*n*Fp*ec:n*Fp*ec;
+ const T=2*mu*N*rm, Fw=T/rdm;
+ return{Ap,N,total,T,Fw};}
+function solve(m,a,b,h,Fbf,Fbr,mut,wt,g=9.81){
+ const L=a+b,f0=m*g*b/L,r0=m*g*a/L;let ax=0;
+ for(let i=0;i<300;i++){
+  const tr=wt?m*ax*h/L:0,fzf=f0+tr,fzr=r0-tr;
+  const xf=Math.min(Fbf,mut*fzf),xr=Math.min(Fbr,mut*Math.max(fzr,0));
+  const n=(xf+xr)/m;ax=ax*0.5+n*0.5;
+  if(i==299||Math.abs(n-ax)<1e-9){return{ax:n,fzf,fzr,xf,xr,fsat:Fbf>mut*fzf,rsat:Fbr>mut*Math.max(fzr,0),f0,r0};}}
+}
+function dist(v0,ax,tr,tb){return v0*tr+v0*v0/(2*ax)+v0*tb/2-ax*tb*tb/24}
+function f(x,d=1){return isFinite(x)?x.toLocaleString("en",{maximumFractionDigits:d,minimumFractionDigits:d}):"–"}
+function calc(){
+ S.cf=el("cf").value;S.cr=el("cr").value;
+ let errs=[];document.querySelectorAll("#inputs input").forEach(i=>{
+  const def=G.flatMap(g=>g[1]).find(x=>x[0]==i.id);const v=parseFloat(i.value);
+  const bad=isNaN(v)||(def&&v<def[4])||(i.id=="ep"||i.id=="ec")&&v>1;i.classList.toggle("bad",!!bad);
+  if(bad)errs.push((def?def[1]:"Tyre μ")+" is out of range");});
+ if(errs.length){el("outputs").innerHTML='<div class="card"><div class="err">Fix inputs: '+errs.slice(0,4).join("; ")+'</div></div>';return;}
+ const v=id=>val(id),mm=x=>x/1000;
+ const Fmc=v("Fd")*v("ip")*v("ep")*v("bg"),Amc=bore(mm(v("dmc"))),p=(Fmc-v("fs"))/Amc;
+ const vol=Amc*mm(v("smc")),spd=mm(v("smc"))*v("ip");
+ const pr=p*v("kr");
+ const F=axle(S.cf,v("nf"),p,mm(v("dpf")),v("ec"),v("mu"),mm(v("ref")),mm(v("rd")));
+ const R=axle(S.cr,v("nr"),pr,mm(v("dpr")),v("ec"),v("mu"),mm(v("rer")),mm(v("rd")));
+ const DM=el("mode").value=="Direct",Fbf=DM?v("dF"):2*F.Fw,Fbr=DM?v("dR"):2*R.Fw,m=v("m"),L=v("a")+v("b"),wt=el("wt").value=="On",mut=v("mut");
+ const r=solve(m,v("a"),v("b"),v("h"),Fbf,Fbr,mut,wt),v0=v("V")/3.6;
+ const ax=r.ax,s=dist(v0,ax,v("tr"),v("tb"));
+ // range: optimistic (mu+10%, t_react x0.75) / pessimistic (mu-15%, t_react x1.5)
+ const lo=solve(m,v("a"),v("b"),v("h"),Fbf,Fbr,mut*1.1,wt),hi=solve(m,v("a"),v("b"),v("h"),Fbf,Fbr,mut*0.85,wt);
+ const sLo=dist(v0,lo.ax,v("tr")*0.75,v("tb")),sHi=dist(v0,hi.ax,v("tr")*1.5,v("tb"));
+ const sat=r.fsat||r.rsat;
+ LAST={v0,ax,tr:v("tr"),sLo,sHi,locked:sat};updateScene();
+ let regime=!sat?"Brake-limited: the brakes cannot reach tyre grip, so a heavier vehicle stops longer.":
+  (r.fsat&&r.rsat?"Tyre-limited: both axles at grip, a = μg, independent of mass.":
+  (r.fsat?"Front axle at the grip limit (front locks first).":"Rear axle at the grip limit (rear locks first, the unstable case)."));
+ const phi=(v("b")+mut*v("h"))/L,share=Fbf/(Fbf+Fbr);
+ let W=[];if(DM)W.push("Direct mode: axle forces are entered manually; the hydraulic tables below are not used.");
+ if(r.fsat&&!r.rsat)W.push("Front brake force exceeds adhesion: front wheels lock, real stops will be longer than shown.");
+ if(r.rsat)W.push("Rear brake force exceeds adhesion: rear lock risk, unstable. Reduce k_r or rear caliper size.");
+ if(!sat&&r.ax<0.5*mut*9.81)W.push("Brakes use under half of available grip: consider larger caliper or higher pedal ratio.");
+ if(p>200e5)W.push("Line pressure above 200 bar is unusual for a road car.");
+ if(r.fzr<=0)W.push("Rear axle load is zero or negative: rear wheels lift under this deceleration.");
+ const row=(a,b,c)=>`<tr><td>${a}</td><td class="n">${b}</td><td class="n">${c}</td></tr>`;
+ let sens=[15.875,19.05,22.225].map(d=>{const A=bore(mm(d)),pp=(Fmc-v("fs"))/A;return row(d+" mm",f(pp/1e5)+" bar",f(A*mm(v("smc"))*1e6,2)+" mL")}).join("");
+ el("outputs").innerHTML=`
+ <div class="card hero"><h2>Approximate stopping distance (from ${f(v("V"),0)} km/h)</h2>
+  <div class="big">${f(sLo,0)} – ${f(sHi,0)} m</div>
+  <div class="sub">Nominal ${f(s,1)} m (braking ${f(s-v0*v("tr"),1)} m + reaction ${f(v0*v("tr"),1)} m). Range varies μ (+10% / −15%) and reaction time (×0.75 / ×1.5).</div>
+  <div class="verdict">${regime}</div>
+  <div><span class="tag">Deceleration ${f(ax,2)} m/s² (${f(ax/9.81,2)} g)</span><span class="tag">Limit μg = ${f(mut*9.81,2)} m/s²</span></div>
+  ${W.map(w=>`<div class="warn">⚠ ${w}</div>`).join("")}</div>
+ <div class="card"><h2>Hydraulic chain</h2><div class="scroll"><table>
+  <tr><th>Quantity</th><th class="n">Value</th><th class="n">Unit</th></tr>
+  ${row("Force into master cylinder",f(Fmc,0),"N")}${row("Line pressure (front)",f(p/1e5),"bar")}${row("Rear pressure",f(pr/1e5),"bar")}
+  ${row("Fluid displaced",f(vol*1e6,2),"mL")}${row("Pedal travel at pad",f(spd*1000,0),"mm")}</table></div></div>
+ <div class="card"><h2>Caliper, torque and axle force</h2><div class="scroll"><table>
+  <tr><th></th><th class="n">Front (${S.cf})</th><th class="n">Rear (${S.cr})</th></tr>
+  ${row("Total piston force [N]",f(F.total,0),f(R.total,0)).replace('<td class="n">','<td class="n">').replace(/<tr><td>(.*?)<\/td><td class="n">(.*?)<\/td><td class="n">(.*?)<\/td>/,'<tr><td>$1</td><td class="n">$2</td><td class="n">$3</td>')}
+  ${row("Normal force N per pad [N]",f(F.N,0),f(R.N,0))}${row("Torque per wheel [Nm]",f(F.T,0),f(R.T,0))}
+  ${row("Brake capacity, axle [N]",f(Fbf,0),f(Fbr,0))}${row("Axle load [N]",f(r.fzf,0),f(r.fzr,0))}
+  ${row("Grip limit, axle [N]",f(mut*r.fzf,0),f(mut*Math.max(r.fzr,0),0))}${row("Force actually used [N]",f(r.xf,0),f(r.xr,0))}</table></div>
+  <p class="sub" style="margin:8px 0 0">Brake balance: front share ${f(share*100,0)}% vs ideal ${f(phi*100,0)}% (${share>phi?"front locks first":"rear locks first"}).</p></div>
+ <div class="card"><h2>Master cylinder bore sensitivity (same pedal force)</h2><div class="scroll"><table><tr><th>Bore</th><th class="n">Pressure</th><th class="n">Volume</th></tr>${sens}</table></div>
+  <p class="sub" style="margin:8px 0 0">Smaller bore: higher pressure, less fluid per stroke, more pedal travel.</p></div>`;
+ renderExtra();
+}
+let LAST=null,raf=0;
+const CARS={
+"Small prototype":{L:100,r:9,wh:[18,82],rx:0,fx:96,ly:-18,b:"M0,-10 L0,-22 L30,-24 L40,-40 L58,-40 L66,-24 L96,-20 L100,-10 Z",w:"",x:'<circle cx="50" cy="-46" r="6" fill="#e0b48a"/>'},
+"Hatchback":{L:124,r:11,wh:[24,98],rx:0,fx:120,ly:-26,b:"M0,-10 L0,-30 L14,-34 L26,-50 L78,-52 L98,-34 L120,-28 L124,-18 L124,-10 Z",w:"M30,-47 L76,-48 L90,-35 L22,-35 Z",x:""},
+"Sedan":{L:134,r:11,wh:[24,108],rx:-6,fx:130,ly:-26,b:"M-6,-10 L-6,-28 L10,-32 L28,-34 L44,-52 L86,-52 L104,-34 L128,-28 L134,-18 L134,-10 Z",w:"M46,-49 L84,-49 L98,-35 L34,-35 Z",x:""},
+"Small SUV":{L:128,r:13,wh:[24,102],rx:0,fx:124,ly:-34,b:"M0,-12 L0,-56 L16,-62 L84,-62 L100,-44 L122,-38 L128,-24 L128,-12 Z",w:"M16,-57 L82,-57 L94,-45 L8,-45 Z",x:""}};
+function carSVG(c){return `<path d="${c.b}" fill="var(--ac)"/><path d="${c.w}" fill="var(--bg)" opacity=".85"/>${c.x}<rect id="bl" x="${c.rx}" y="${c.ly}" width="4" height="7" fill="#7a1a10"/><rect x="${c.fx}" y="${c.ly}" width="4" height="7" fill="#f5d34a"/>`+c.wh.map(x=>`<g transform="translate(${x},-${c.r})"><circle r="${c.r}" fill="#222"/><g class="sp"><line x1="-${c.r-3}" x2="${c.r-3}" stroke="#aaa" stroke-width="2"/><line y1="-${c.r-3}" y2="${c.r-3}" stroke="#aaa" stroke-width="2"/></g></g>`).join("")}
+function setPos(d,rot,br){const c=LAST.c;el("car").setAttribute("transform",`translate(${145+d*LAST.sc-c.L},150)`);
+ document.querySelectorAll("#car .sp").forEach(e=>e.setAttribute("transform",`rotate(${rot})`));
+ const bl=el("bl");if(bl)bl.setAttribute("fill",br?"#ff2a1a":"#7a1a10");}
+function updateScene(){
+ cancelAnimationFrame(raf);if(!LAST||!(LAST.ax>0))return;const c=CARS[el("preset").value];
+ el("car").innerHTML=carSVG(c);
+ el("roadbg").setAttribute("fill",{"Dry asphalt":"#555","Wet asphalt":"#3b4a5c","Low adhesion":"#b9d3e6"}[el("road").value]);
+ const{v0,ax,tr,sLo,sHi}=LAST,sN=v0*tr+v0*v0/(2*ax),D=Math.max(sHi,sN)*1.05;
+ LAST.c=c;LAST.sN=sN;LAST.sc=(780-145)/D;const X=d=>145+d*LAST.sc;
+ const step=[5,10,20,25,50,100,200].find(s=>D/s<=8)||500;let m="";
+ for(let d=0;d<=D;d+=step)m+=`<line x1="${X(d)}" x2="${X(d)}" y1="150" y2="156" stroke="#ddd"/><text x="${X(d)}" y="175" font-size="11" fill="#ddd" text-anchor="middle">${d} m</text>`;
+ m+=`<rect x="${X(sLo)}" y="158" width="${Math.max(2,X(sHi)-X(sLo))}" height="5" fill="#e8a43c"/><line x1="${X(sN)}" x2="${X(sN)}" y1="105" y2="150" stroke="#e8a43c" stroke-width="2"/><path d="M${X(sN)},105 l22,7 l-22,7 z" fill="#e8a43c"/>`;
+ el("mk").innerHTML=m;el("skid").setAttribute("x1",0);el("skid").setAttribute("x2",0);setPos(0,0,false);}
+function play(){if(!LAST||!(LAST.ax>0))return;updateScene();const{v0,ax,tr,locked,c}=LAST,T=tr+v0/ax,k=Math.max(1,T/6),t0=performance.now(),dB=v0*tr,X=d=>145+d*LAST.sc-c.L+c.wh[1];
+ const fr=n=>{let t=(n-t0)/1000*k;const done=t>=T;if(done)t=T;const br=t>tr;let d,v;
+  if(!br){d=v0*t;v=v0}else{const u=t-tr;d=dB+v0*u-0.5*ax*u*u;v=v0-ax*u}
+  setPos(d,((locked&&br?dB:d)/0.3)*57.3,br);
+  if(locked&&br){el("skid").setAttribute("x1",X(dB));el("skid").setAttribute("x2",X(d));}
+  el("hud").textContent=(done?"Stopped":br?"Braking":"Reaction (no braking yet)")+" · "+(v*3.6).toFixed(0)+" km/h · "+d.toFixed(1)+" m";
+  if(!done)raf=requestAnimationFrame(fr)};raf=requestAnimationFrame(fr)}
+
+function M(o={}){const g=id=>o[id]!==undefined?o[id]:val(id),mm=x=>x/1000;
+ const Fmc=g("Fd")*g("ip")*g("ep")*g("bg"),p=(Fmc-g("fs"))/bore(mm(g("dmc")));let Fbf,Fbr;
+ if(el("mode").value=="Direct"){Fbf=g("dF");Fbr=g("dR")}else{
+  Fbf=2*axle(el("cf").value,g("nf"),p,mm(g("dpf")),g("ec"),g("mu"),mm(g("ref")),mm(g("rd"))).Fw;
+  Fbr=2*axle(el("cr").value,g("nr"),p*g("kr"),mm(g("dpr")),g("ec"),g("mu"),mm(g("rer")),mm(g("rd"))).Fw}
+ const mut=g("mut"),a=g("a"),b=g("b"),r=solve(g("m"),a,b,g("h"),Fbf,Fbr,mut,el("wt").value=="On");
+ return{p,Fbf,Fbr,r,mut,ax:r.ax,s:dist(g("V")/3.6,r.ax,g("tr"),g("tb")),share:Fbf/(Fbf+Fbr),phi:(b+mut*g("h"))/(a+b),trav:mm(g("smc"))*g("ip")*1000}}
+function chart(t,xl,yl,ser){const W=360,H=210,P=[42,12,12,34],cols=["var(--ac)","var(--ok)","var(--wn)"];
+ const xs=ser.flatMap(q=>q.p.map(z=>z[0])),ys=ser.flatMap(q=>q.p.map(z=>z[1])).filter(isFinite);
+ const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(0,...ys),y1=Math.max(...ys)||1,X=x=>P[0]+(x-x0)/(x1-x0||1)*(W-P[0]-P[1]),Y=y=>H-P[3]-(y-y0)/(y1-y0||1)*(H-P[2]-P[3]);
+ let o=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">`;
+ for(let i=0;i<=4;i++){const yv=y0+(y1-y0)*i/4,xv=x0+(x1-x0)*i/4;o+=`<line x1="${P[0]}" x2="${W-P[1]}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--bd)"/><text x="${P[0]-4}" y="${Y(yv)+3}" font-size="9" fill="var(--mut)" text-anchor="end">${+yv.toPrecision(3)}</text><text x="${X(xv)}" y="${H-P[3]+12}" font-size="9" fill="var(--mut)" text-anchor="middle">${+xv.toPrecision(3)}</text>`}
+ ser.forEach((q,i)=>o+=`<polyline fill="none" stroke="${cols[i]}" stroke-width="2" points="${q.p.filter(z=>isFinite(z[1])).map(z=>X(z[0]).toFixed(1)+","+Y(z[1]).toFixed(1)).join(" ")}"/>`);
+ o+=`<text x="${W/2}" y="${H-3}" font-size="10" fill="var(--mut)" text-anchor="middle">${xl}</text><text x="4" y="10" font-size="10" fill="var(--mut)">${yl}</text></svg>`;
+ return `<div><h2>${t}</h2>${o}<div>${ser.map((q,i)=>`<span class="tag" style="color:${cols[i]}">${q.n}</span>`).join("")}</div></div>`}
+function sweep(){const id=el("swp").value,lo=el("swlo"),hi=el("swhi"),k=el("swm").value;
+ if(lo.dataset.id!=id){const c=val(id)||1;lo.value=+(c*.5).toPrecision(3);hi.value=+(c*1.5).toPrecision(3);lo.dataset.id=id}
+ const a=parseFloat(lo.value),b=parseFloat(hi.value);if(!(b>a))return'<div class="err">Range end must exceed start.</div>';
+ const p=[];for(let i=0;i<=20;i++){const x=a+(b-a)*i/20,r=M({[id]:x});p.push([x,k=="s"?r.s:k=="t"?r.trav:r.share*100])}
+ return chart("Sweep result",el("swp").selectedOptions[0].text,{s:"Stopping distance (m)",t:"Pedal travel (mm)",f:"Front share (%)"}[k],[{n:"sweep",p}])}
+function steps(){const v=val,mm=x=>x/1000,m=M(),Fmc=v("Fd")*v("ip")*v("ep")*v("bg"),Amc=bore(mm(v("dmc"))),Ap=bore(mm(v("dpf"))),N=v("nf")*m.p*Ap*v("ec"),T=2*v("mu")*N*mm(v("ref")),v0=v("V")/3.6;
+ const L=[`F_mc = F_d·i_p·η_p·g_boost = ${v("Fd")}×${v("ip")}×${v("ep")}×${v("bg")} = ${f(Fmc,0)} N`,
+ `A_mc = πd²/4 = π×${v("dmc")}²/4 = ${f(Amc*1e6,1)} mm²`,
+ `p = (F_mc − F_s)/A_mc = (${f(Fmc,0)} − ${v("fs")}) / ${f(Amc*1e6,1)}e-6 = ${f(m.p/1e5,1)} bar`,
+ `A_p = π×${v("dpf")}²/4 = ${f(Ap*1e6,1)} mm²;  N = n·p·A_p·η = ${f(N,0)} N per pad`,
+ `T = 2·μ_pad·N·r_eff = 2×${v("mu")}×${f(N,0)}×${v("ref")/1000} = ${f(T,0)} Nm per front wheel`,
+ `F_w = T/r_dyn = ${f(T/mm(v("rd")),0)} N per wheel; hydraulic front capacity 2F_w = ${f(2*T/mm(v("rd")),0)} N`,
+ `Axle forces used (${el("mode").value}): front ${f(m.Fbf,0)} N, rear ${f(m.Fbr,0)} N, capped by μ·F_z with load transfer → a = ${f(m.ax,2)} m/s²`,
+ `s = v₀·t_r + v₀²/(2a) (+ build-up term) = ${f(v0,2)}×${v("tr")} + ${f(v0,2)}²/(2×${f(m.ax,2)}) = ${f(m.s,1)} m`];
+ return`<div class="card"><details><summary>Step-by-step calculation (front axle shown)</summary>${L.map(x=>`<div class="sub" style="margin:4px 0">${x}</div>`).join("")}</details></div>`}
+function runTests(){const mm=1e-3,Ap=Math.PI/4*0.028**2,T=[
+ ["Both axles at grip: a = μg [m/s²]",solve(1300,1.1,1.5,.55,1e6,1e6,.8,true).ax,.8*9.81],
+ ["Front-only braking: a = μg·b/(L−μh) [m/s²]",solve(1300,1.1,1.5,.55,1e6,0,.8,true).ax,.8*9.81*1.5/(2.6-.8*.55)],
+ ["Distance v²/2a, 100 km/h at 7.848 m/s² [m]",dist(100/3.6,7.848,0,0),(100/3.6)**2/(2*7.848)],
+ ["Line pressure: 300 N, i=4, η=0.9, Ø19.05 mm [bar]",M({Fd:300,ip:4,ep:.9,bg:1,fs:0,dmc:19.05}).p/1e5,37.89],
+ ["Front torque, 37.89 bar, Ø28 mm, μ=0.4, r=90 mm [Nm]",axle("Floating",1,37.89e5,.028,1,.4,.09,.3).T,168.0]];
+ return`<table><tr><th>Case</th><th class="n">Computed</th><th class="n">Expected</th><th>Result</th></tr>${T.map(([n,g,e])=>`<tr><td>${n}</td><td class="n">${f(g,3)}</td><td class="n">${f(e,3)}</td><td style="color:var(--${Math.abs(g-e)<=.005*Math.abs(e)?"ok":"ac"})">${Math.abs(g-e)<=.005*Math.abs(e)?"PASS":"FAIL"}</td></tr>`).join("")}</table>`}
+function renderExtra(){
+ const sp=[],dc=[],ideal=[],act=[],M0=M();for(let x=20;x<=200;x+=10)sp.push([x,M({V:x}).s]);
+ for(let x=0;x<=600;x+=25)dc.push([x,M({Fd:x}).ax/9.81]);
+ for(let u=.1;u<=1.001;u+=.05){ideal.push([u,M({mut:u}).phi*100]);act.push([u,M0.share*100])}
+ const lock=[.2,.5,.8,1].map(u=>{const r=M({mut:u}).r;return`<tr><td>${u}</td><td class="n">${f(r.ax/9.81,2)} g</td><td>${r.fsat&&r.rsat?"Both at grip":r.fsat?"Front locks first":r.rsat?"Rear locks first (unstable)":"None, brake-limited"}</td></tr>`}).join("");
+ el("extra").innerHTML=`<div class="card"><div class="grid">${chart("Stopping distance vs speed","Speed (km/h)","Distance (m)",[{n:"with reaction time",p:sp}])}${chart("Deceleration vs pedal force","Pedal force (N)","Deceleration (g)",[{n:"decel",p:dc}])}</div>
+ <div class="grid">${chart("Brake balance vs ideal","Road μ","Front share (%)",[{n:"actual front share",p:act},{n:"ideal front share",p:ideal}])}<div><h2>Wheel lock check by surface</h2><table><tr><th>Road μ</th><th class="n">Decel</th><th>Result</th></tr>${lock}</table><p class="sub">Actual line above ideal: front locks first.</p></div></div></div>`+steps();
+ el("cmp").innerHTML=cfgs.length?`<table><tr><th>Setup</th><th class="n">Distance</th><th class="n">Decel</th><th class="n">Pressure</th><th class="n">Front share</th><th></th></tr>${cfgs.map((c,i)=>`<tr><td>${c.n}</td><td class="n">${f(c.s,1)} m</td><td class="n">${f(c.ax/9.81,2)} g</td><td class="n">${f(c.p/1e5,1)} bar</td><td class="n">${f(c.sh*100,0)}%</td><td><button onclick="loadCfg(${i})">Load</button></td></tr>`).join("")}</table>`:'<div class="sub">Save 2-3 setups to compare them side by side. Change inputs between saves.</div>';
+ el("swc").innerHTML=sweep();el("tests").innerHTML=runTests()}
+function saveCfg(){const m=M(),snap={};document.querySelectorAll("#inputs input,#inputs select").forEach(i=>snap[i.id]=i.value);
+ cfgs.push({n:"Setup "+(cfgs.length+1),snap,s:m.s,ax:m.ax,p:m.p,sh:m.share});renderExtra()}
+function loadCfg(i){for(const k in cfgs[i].snap)el(k).value=cfgs[i].snap[k];calc()}
+function csv(){const m=M(),r=[["Section","Item","Value"]],q=x=>'"'+String(x).replace(/"/g,'""')+'"';
+ document.querySelectorAll("#inputs input,#inputs select").forEach(i=>r.push(["Input",i.id,i.value]));
+ [["Stopping distance (m)",m.s],["Deceleration (m/s2)",m.ax],["Line pressure (bar)",m.p/1e5],["Front axle brake force (N)",m.Fbf],["Rear axle brake force (N)",m.Fbr],["Front share",m.share],["Ideal front share",m.phi]].forEach(x=>r.push(["Result",...x]));
+ r.push(["Assumptions","Notes",document.querySelector("footer").textContent]);
+ r.push(["Reference","1","Gillespie, Fundamentals of Vehicle Dynamics, SAE"],["Reference","2","Limpert, Brake Design and Safety, SAE"]);
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([r.map(x=>x.map(q).join(",")).join("\n")],{type:"text/csv"}));a.download="brake_report.csv";a.click()}
+build();el("swp").innerHTML=G.flatMap(g=>g[1]).map(x=>`<option value="${x[0]}">${x[1]}</option>`).join("")+'<option value="mut">Tyre μ</option>';el("swp").value="dmc";calc();
+</script></body></html>
